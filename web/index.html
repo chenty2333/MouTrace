@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#fafaf7" />
+    <title>MouTrace</title>
+    <link rel="icon" href="data:," />
+    <style>
+      /*THEME*/
+    </style>
+  </head>
+  <body>
+    <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6" /></symbol>
+      <symbol id="up" viewBox="0 0 24 24">
+        <path d="M12 15V3m-5.2 5.4L12 3l5.2 5.4M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+      </symbol>
+      <symbol id="down" viewBox="0 0 24 24">
+        <path d="M12 3v12m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />
+      </symbol>
+      <symbol id="play" viewBox="0 0 24 24">
+        <path
+          d="M6 4.8C6 3.7 7 3.1 8 3.7L20 11q1.4 1 0 2L8 20.3c-1 .6-2 0-2-1.1Z"
+          fill="currentColor"
+          stroke="none"
+        />
+      </symbol>
+      <symbol id="pause" viewBox="0 0 24 24"><path d="M8.2 5v14m7.6-14v14" stroke-width="3.8" /></symbol>
+      <symbol id="globe" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9.4" />
+        <ellipse cx="12" cy="12" rx="4" ry="9.4" />
+        <path d="M3 9h18M3 15h18" />
+      </symbol>
+      <symbol id="x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></symbol>
+      <symbol id="previous" viewBox="0 0 24 24"><path d="M5 5v14M18 5 8 12l10 7Z" /></symbol>
+      <symbol id="next" viewBox="0 0 24 24"><path d="M19 5v14M6 5l10 7-10 7Z" /></symbol>
+      <symbol id="expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5" /></symbol>
+      <symbol id="circleplay" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9.6" />
+        <path d="M10 8.6v6.8l5-3.4Z" fill="currentColor" stroke-linejoin="round" stroke-width="1" />
+      </symbol>
+    </svg>
+    <header id="top" class="wrap masthead">
+      <h1 class="brand">
+        <span class="plate">
+          <svg
+            viewBox="0 0 700 465"
+            xmlns="http://www.w3.org/2000/svg"
+            aria-hidden="true"
+          >
+            <image href="__MOUSE__" x="0" y="0" width="700" height="465" style="filter:contrast(1.045)"/>
+            <path d="M115 388 376 237 576 206" fill="none" stroke="#59c8b0" stroke-width="6"/>
+            <g fill="#008573" stroke="#fff" stroke-width="6">
+              <circle cx="115" cy="388" r="19"/><circle cx="376" cy="237" r="19"/><circle cx="576" cy="206" r="19"/>
+            </g>
+          </svg>
+        </span>
+        MouTrace
+      </h1>
+      <div class="cta">
+        <button class="btn primary" data-upload>
+          <svg class="ic"><use href="#up" /></svg><span data-t="上传视频|Upload video"></span>
+        </button>
+      </div>
+      <div class="lang">
+        <svg class="ic"><use href="#globe" /></svg><button id="zh" lang="zh-CN">中文</button><span>/</span
+        ><button id="en" lang="en">EN</button>
+      </div>
+    </header>
+    <main>
+      <section class="wrap" id="analysis" aria-labelledby="fileName">
+        <div id="player" class="dark" aria-busy="true">
+          <div class="loader" role="status" data-a="加载中|Loading"></div>
+          <div class="player-top">
+            <div class="row film-info">
+              <i class="live"></i><h2 id="fileName"></h2><span class="mono" id="fileMeta"></span>
+            </div>
+            <div id="layers" class="segments"></div>
+            <div class="row tools">
+              <button class="iconbtn" id="expand" data-a="全屏|Full screen">
+                <svg class="ic"><use href="#expand" /></svg>
+              </button>
+              <button class="btn short" id="export" disabled>
+                <svg class="ic"><use href="#down" /></svg><span data-t="导出|Export"></span>
+              </button>
+            </div>
+          </div>
+          <div class="desk">
+            <div class="canvas-wrap">
+              <canvas id="video" width="1040" height="1040" data-a="小鼠视频|Recording"></canvas>
+              <canvas id="map" width="820" height="820" data-a="同步轨迹图|Synchronized paths"></canvas>
+            </div>
+            <div class="inspector">
+              <div class="row apart">
+                <h3 data-t="个体观察|Inspect mice"></h3>
+                <span class="status" id="frameNo"></span>
+              </div>
+              <div id="individuals"></div>
+              <div id="metrics"></div>
+              <div id="liveState" hidden></div>
+              <div id="speedGraph">
+                <div class="row apart">
+                  <h4 data-t="运动速度|Speed"></h4>
+                  <span class="muted mono" id="speedUnit">px/s</span>
+                </div>
+                <canvas
+                  id="velocity"
+                  width="900"
+                  height="230"
+                  data-a="速度曲线|Speed chart"
+                ></canvas>
+              </div>
+            </div>
+          </div>
+          <div id="controls" class="controls"></div>
+        </div>
+        <div class="lower">
+          <div class="row apart">
+            <h3 data-t="时间轴|Timeline"></h3>
+            <div class="segments light" id="timelineTypes"></div>
+          </div>
+          <div id="timeLegend"></div>
+          <div id="strips"></div>
+        </div>
+        <div class="lower">
+          <div class="row apart">
+            <h3 data-t="片段回看|Review clips"></h3>
+            <div class="segments light" id="clipTypes"></div>
+          </div>
+          <div id="clips"></div>
+        </div>
+      </section>
+
+    </main>
+    <dialog id="upload" aria-labelledby="uploadTitle">
+      <div class="row apart">
+        <h3 id="uploadTitle" data-t="分析新视频|Analyze a video"></h3>
+        <button data-close class="iconbtn" data-a="关闭|Close">
+          <svg class="ic"><use href="#x" /></svg>
+        </button>
+      </div>
+      <div id="choose">
+        <label id="drop" for="input"
+          ><svg class="ic"><use href="#up" /></svg
+          ><b data-t="选择视频|Choose video"></b
+          ><span data-t="MP4 / MOV / AVI / MKV / WebM 等 · ≤ 10 s · &lt; 10 MB|MP4 / MOV / AVI / MKV / WebM &amp; more · ≤ 10 s · &lt; 10 MB"></span
+        ></label>
+        <input
+          type="file"
+          id="input"
+          accept="video/*,.mp4,.m4v,.mov,.avi,.mkv,.webm,.wmv,.flv,.mpg,.mpeg,.ts,.m2ts,.3gp,.ogv,.ogg,.asf,.vob,.h264,.hevc"
+          hidden
+        />
+      </div>
+      <div id="configure" hidden>
+        <div class="row apart uploadName">
+          <b id="upName"></b><button class="textlink" id="change" data-t="更换|Replace"></button>
+        </div>
+        <video id="raw" muted playsinline preload="auto" hidden></video>
+        <canvas id="crop" data-a="实验区域|Arena"></canvas>
+        <div class="row apart micro">
+          <span id="autoStatus" role="status"></span>
+          <span class="row">
+            <button class="textlink" id="autoCrop" data-t="自动预选|Auto-detect"></button>
+            <button class="textlink" id="autoArea" data-t="自动|Auto"></button>
+            <button class="textlink" id="resetCrop" data-t="全画面|Full frame"></button>
+          </span>
+        </div>
+        <div class="formrow">
+          <label
+            ><span data-t="小鼠数量|Mouse count"></span
+            ><input id="count" type="number" min="1" max="64" placeholder="自动 / Auto" /></label
+          ><label
+            ><span data-t="毛色|Coat"></span
+            ><select id="coat">
+              <option value="auto" selected data-t="自动|Auto"></option>
+              <option value="dark" data-t="深色|Dark"></option>
+              <option value="light" data-t="浅色|Light"></option>
+              <option value="mixed" data-t="混色 (黑+白)|Mixed (dark+light)"></option></select
+          ></label>
+        </div>
+        <details>
+          <summary data-t="识别与标定|Tracking &amp; scale"></summary>
+          <div class="formrow">
+            <label
+              ><span data-t="固定阈值|Fixed threshold"></span
+              ><input id="threshold" type="number" min="1" max="254" placeholder="自动 / Auto" /></label
+            ><label
+              ><span data-t="参考体长 px|Body length (px)"></span
+              ><input id="length" type="number" min="5" max="300" step="0.5" placeholder="自动 / Auto"
+            /></label>
+          </div>
+          <div class="formrow">
+            <label
+              ><span data-t="选区实际宽度 cm|Arena width (cm)"></span
+              ><input id="arenaCm" type="number" min="1" max="500" step="0.1" placeholder="可选 / Optional (如 40)"
+            /></label>
+          </div>
+        </details>
+        <button class="btn primary" id="analyze">
+          <span data-t="开始分析|Analyze"></span><svg class="ic"><use href="#arrow" /></svg>
+        </button>
+      </div>
+      <div id="progress" role="status" hidden>
+        <div class="loader"></div>
+        <p id="progressLabel"></p>
+      </div>
+      <p role="alert" id="error" hidden></p>
+    </dialog>
+    <dialog id="downloads" aria-labelledby="downloadTitle">
+      <div class="row apart">
+        <h3 id="downloadTitle" data-t="导出分析结果|Export results"></h3>
+        <button data-close class="iconbtn" data-a="关闭|Close">
+          <svg class="ic"><use href="#x" /></svg>
+        </button>
+      </div>
+      <div id="exportList"></div>
+      <div role="alert" id="exportTip"></div>
+    </dialog>
+    <!--APP-->
+  </body>
+</html>

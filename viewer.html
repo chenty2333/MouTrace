@@ -1,0 +1,527 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MouTrace · 小鼠行为观察</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#09151f;color:#ecf2f4;font:15px/1.6 system-ui,"Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:min(1340px,100%,max(960px,calc(160vh - 216px)));margin:auto}canvas{display:block;width:100%;background:#0e1d28}
+.controls,.options,.foot,.panel{padding:12px 2.8%}.controls,.options,.grp{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.controls{background:#192c39}button,select{font:inherit;cursor:pointer;background:#263d4c;color:inherit;padding:5px 12px;border:0;border-radius:6px}
+button:hover,select:hover{background:#385267}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #83e4d6}
+button[aria-pressed=true],#play{background:#82e1cf;color:#122431;font-weight:600}
+#seek{flex:1;min-width:80px;accent-color:#80dfcd;cursor:pointer}
+.options{justify-content:space-between;border-bottom:1px solid #2a3a47}.grp>span{color:#b4c6d2;margin-right:4px}
+#ids button{min-width:38px}.panel{padding-top:20px}.panel h2{margin:0 0 12px;font-size:20px}
+p{color:#b7c8d3;margin:8px 0}.matrix{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:3%}
+table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:14px;text-align:right}
+th{font-weight:400;color:#b1c5d2}td,th{padding:9px 7px;border-bottom:1px solid #273c49}td:first-child,th:first-child{text-align:left}
+#pairs{display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:7px}
+#pairs button{text-align:left;font-size:14px;padding:7px 10px;font-variant-numeric:tabular-nums}
+#pairs b{margin-right:10px}#pairs small{color:#ffca83;margin-left:7px}#pairs .active{box-shadow:inset 0 0 0 1px #80dfcd}
+#ethclips,#clips{display:grid;grid-template-columns:repeat(auto-fit,minmax(265px,1fr));gap:8px}#ethclips button,#clips button{text-align:left;font-variant-numeric:tabular-nums}
+#motifpanel,#closing,.matrix section{overflow-x:auto}.foot{padding-bottom:30px;font-size:14px}#live{min-height:26px;color:#c4d3dd}
+@media(max-width:1060px){.matrix{display:block}.panel section+section{margin-top:20px}body{font-size:13px}table{font-size:12px}td,th{padding:7px 3px}}
+</style>
+<main>
+<canvas id="view" width="1600" height="1000" aria-label="左侧显示小鼠位置与姿态，右侧显示朝向、运动模式和局部放大，可切换为速度和邻近关系"></canvas>
+<div class="controls">
+<button id="play">播放</button><button id="prev" aria-label="上一帧">−1 帧</button><button id="next" aria-label="下一帧">+1 帧</button>
+<input type="range" id="seek" min="0" step="1" value="0" aria-label="时间轴">
+<select id="rate" aria-label="播放速度"><option value=".25">0.25 ×</option><option value=".5">0.5 ×</option><option selected value="1">1 ×</option><option value="2">2 ×</option></select>
+</div>
+<div class="options">
+<div class="grp" id="layers"></div>
+<div class="grp" id="ids"><span>突出个体</span></div>
+<div class="grp" id="modes"><span>轨迹</span></div>
+<button id="review">下一处待核对</button>
+</div>
+<div class="panel"><div id="live"></div></div>
+<div class="panel" id="activity"><h2>行为候选</h2>
+<div id="ethclips"></div><p id="counts"></p><p id="chaseCoverage"></p></div>
+<div class="panel" id="turns"><h2>转身片段</h2><div id="clips"></div></div>
+<div class="panel" id="motifpanel"><h2>姿态变化</h2>
+<p id="coverage"></p>
+<table><thead><tr><th>模式</th><th>窗口数</th><th>位移 / 体长</th><th>转角</th><th>长度变化 / 体长</th><th>示例</th></tr></thead><tbody id="motifs"></tbody></table>
+<p>各项取滑动窗口内变化量绝对值的中位数。</p></div>
+<div class="panel matrix">
+<section><h2>全片统计</h2><table><thead><tr><th>编号</th><th id="pathHead"></th><th id="speedHead"></th><th>低速 s</th><th>移动 s</th><th>快移 s</th><th>未判定 s</th><th>中心区</th><th>邻近 s</th></tr></thead><tbody id="stats"></tbody></table>
+<p>路程和均速仅计连续可见段，中心区占比仅计可见帧。</p></section>
+<section><h2>双鼠邻近时段</h2><div id="pairs"></div><p>✱ 含待核对位置</p></section>
+</div>
+<div class="panel" id="closing"><h2>靠近时的位移</h2>
+<p id="lookback"></p><table><thead><tr><th>回放</th><th>间距缩短</th><th>第一只</th><th>第二只</th><th>待核对帧</th></tr></thead><tbody id="approach"></tbody></table>
+<p>正值表示靠近，负值表示远离。</p></div>
+<div class="foot" id="notes"></div>
+</main>
+<script>
+const D=/*RESULTS*/null;
+const $=id=>document.getElementById(id),canvas=$('view'),c=canvas.getContext('2d');
+const {ids,xy,states,sizes,review,events,photos,view}=D,N=photos.length,n=ids.length;
+const {native_fps:nativeFps,total_frames:total,photo_stride:stride=1}=D.meta;
+const fps=nativeFps/stride,duration=total/nativeFps;
+const startOf=e=>e.native_start??e.start,stopOf=e=>e.native_stop??e.stop;
+const activeAt=(e,t)=>startOf(e)<=t*stride&&t*stride<stopOf(e);
+const eventFrame=e=>Math.min(e.stop-1,Math.ceil(startOf(e)/stride));
+// The final sample can span fewer than stride source frames.
+const edges=Array.from({length:N+1},(_,j)=>Math.min(total,j*stride)/total);
+const cursor=t=>(edges[t]+edges[t+1])/2;
+const eventTime=e=>(startOf(e)/nativeFps).toFixed(2)+' – '+(stopOf(e)/nativeFps).toFixed(2)+' s';
+const visible=(t,i)=>D.groups[t][i]>0;
+const unit=D.cm_per_px>0?'cm':'px',scaleUnit=unit==='cm'?D.cm_per_px:1;
+const measure=v=>v==null?'—':(v*scaleUnit).toFixed(1);
+const ink='#edf4f6', dim='#aec2cf', slate='#263b48', aqua='#80e3ce', gold='#ffc675';
+const colors=['#69dac0','#ffa578','#8eb4ff','#d2a6f3','#f5d064'];
+const dark=['#007d6a','#be5227','#3866c9','#8353af','#996910'];
+const hslHex=(h,s,l)=>{s/=100;l/=100;const k=v=>(v+h/30)%12,a=s*Math.min(l,1-l),f=v=>Math.round(255*(l-a*Math.max(-1,Math.min(k(v)-3,9-k(v),1))));return '#'+[f(0),f(8),f(4)].map(v=>v.toString(16).padStart(2,'0')).join('')};
+for(let i=colors.length;i<n;i++){const h=(i*137.508+22)%360;colors.push(hslHex(h,78,70));dark.push(hslHex(h,68,38))}
+const stateNames=['低速','移动','快移','未判定'],pal=['#344a59','#618ca3','#72dfc6','#634e46'];
+const frames=photos.map(src=>{let im=new Image();im.src='data:image/jpeg;base64,'+src;return im});
+const pairs=events.filter(e=>e.kind==='near');
+const sums={};for(let e of pairs) sums[e.ids]=(sums[e.ids]||0)+stopOf(e)-startOf(e);
+const ranked=Object.entries(sums).sort((a,b)=>b[1]-a[1]);
+let frame=0,running=false,selected=-1,mode=0,anchor,base,raf;
+const active=t=>pairs.filter(e=>activeAt(e,t));
+const indices=Array.from(ids,(_,i)=>i);
+function shown(limit){
+ if(n<=limit)return indices;
+ const start=Math.min(n-limit,Math.max(0,selected-Math.floor(limit/2)));
+ return indices.slice(start,start+limit)
+}
+function badge(i,x,y,r=17,bg=colors[i],fg='#0d1b25',stroke){
+ dot(x,y,r,bg,stroke,2);label(ids[i],x,y,ids[i].length>2?14:20,fg,700,'center',true)
+}
+function label(s,x,y,sz=22,col=ink,weight=500,align='left',mono=false){
+ c.fillStyle=col;c.textAlign=align;c.textBaseline='middle';
+ c.font=weight+' '+sz+'px '+(mono?'"DejaVu Sans Mono",monospace':'"Noto Sans CJK SC","Microsoft YaHei",sans-serif');
+ c.fillText(s,x,y)
+}
+function line(x,y,u,v,color,w=1){
+ c.beginPath();c.moveTo(x,y);c.lineTo(u,v);c.strokeStyle=color;c.lineWidth=w;c.stroke()
+}
+function dot(x,y,r,fill,stroke,w=1){
+ c.beginPath();c.arc(x,y,r,0,2*Math.PI);
+ if(fill){c.fillStyle=fill;c.fill()}if(stroke){c.strokeStyle=stroke;c.lineWidth=w;c.stroke()}
+}
+function rect(x,y,w,h,color){c.fillStyle=color;c.fillRect(x,y,w,h)}
+// Use a short angular step to prevent label jitter when the animals pass.
+const offsets=Array.from({length:N},()=>[]);
+function arrange(){
+ const dirs=Array.from({length:16},(_,i)=>[61*Math.cos(i*Math.PI/8),61*Math.sin(i*Math.PI/8)]);
+ const scale=760/Math.max(...view);
+ const pts=xy.map(row=>row.map(([x,y])=>[380+(x-D.origin[0]+.5-view[0]/2)*scale,380+(y-D.origin[1]+.5-view[1]/2)*scale]));
+ for(let i=0;i<n;i++){
+  let prev=dirs.map(()=>0),back=[];
+  for(let t=0;t<N;t++){
+   if(!visible(t,i)){
+     back.push(dirs.map((_,k)=>k));prev.fill(0);continue
+   }
+   const [x,y]=pts[t][i],plan=[];
+   prev=dirs.map(([u,v],k)=>{
+    const X=x+u,Y=y+v;
+    let cost=.10*v-.04*u;
+    if(Math.min(X,Y,760-X,760-Y)<21)cost+=1e5;
+    for(let j=0;j<n;j++)if(j!==i&&visible(t,j)){
+     const [a,b]=pts[t][j],d2=(X-a)**2+(Y-b)**2;
+     if(d2<78**2)cost+=(78-Math.sqrt(d2))**2;
+     if(j<i){
+       const [r,s]=offsets[t][j],dist2=(X-a-r)**2+(Y-b-s)**2;
+       if(dist2<47**2)cost+=10*(47-Math.sqrt(dist2))**2
+     }
+    }
+    if(Z.quality[t][i]===2){
+     for(let q of [0,2]){
+      let [dx,dy]=Z.line[t][i][q];
+      cost+=2*Math.max(0,42-Math.hypot(u-(dx-xy[t][i][0])*scale,v-(dy-xy[t][i][1])*scale))**2
+     }
+    }
+    let best=Infinity;
+    prev.forEach((z,j)=>{let h=Math.abs(k-j);let val=z+46*Math.min(h,16-h)**2;if(val<best){best=val;plan[k]=j}});
+    return best+cost
+   });
+   back.push(plan)
+  }
+  let k=prev.indexOf(Math.min(...prev));
+  for(let t=N-1;t>=0;t--){offsets[t][i]=dirs[k];k=back[t][k]}
+ }
+}
+const Z=D.pose,styleName=['微动','投影伸缩','直行','大幅转向','小幅转向'];
+const palette=['#8596ae','#e5a5eb','#62d6be','#ffb356','#8bb8ff'];
+const windowRadius=Math.max(1,Math.round(.2*nativeFps)),hz=Math.max(1,Math.round(windowRadius/stride));
+let layer=0,stopAt=N;
+const signed=v=>v==null?'—':(Math.round(v)>0?'+':'')+Math.round(v)+'°';
+const windowAt=(t,i)=>visible(t,i)?Z.motif[t][i]:-1;
+const focus=Array(N);
+const E=D.eth,keys=E.actions;
+const decision=(t,i,k)=>visible(t,i)?E.states[t][i][k]:-1;
+const enames=keys.map(k=>({explore:'上下探看',groom:'自我理毛',sniff_face:'面部嗅探',chase:'追逐',approach:'接近',sniff:'一般嗅探',follow:'跟随'})[k]||k);
+const epal=['#78c5ff','#efaaef','#f7c36d','#ff9792','#8ae1c7','#69d9cc','#a8b9fa'];
+function subject(t){
+ if(selected>=0)return selected;
+ if(layer===0){
+  const candidates=E.bouts.filter(e=>activeAt(e,t)&&visible(t,e.mouse));
+  candidates.sort((a,b)=>Number(b.kind==='groom')-Number(a.kind==='groom')||(b.stop-b.start)-(a.stop-a.start));
+  if(candidates.length)return candidates[0].mouse
+ }
+ return visible(t,focus[t])?focus[t]:(indices.find(i=>visible(t,i))??focus[t])
+}
+function ethchart(t){
+ const i=subject(t);
+ label('行为候选',850,135,29,ink,700);
+ badge(i,1015,135,19);
+ label(selected<0?'自动选取个体':'已固定个体',1555,135,19,dim,400,'right');
+ label('动作线索',850,196,19,dim);label('当前',1010,196,19,dim);label('全片时间轴',1130,196,19,dim);
+ const x=1130,w=416;
+ for(let k=0;k<keys.length;k++){
+   let y=237+k*37,cur=decision(t,i,k);
+   label(enames[k],850,y,22,cur===1?epal[k]:ink);
+   label(cur<0?'缺测':cur>0?'候选':'未触发',1010,y,20,cur===1?epal[k]:dim);
+   rect(x,y-9,w,18,slate);
+   for(let j=0;j<N;j++){
+     const value=decision(j,i,k);
+     if(value>=0)rect(x+edges[j]*w,y-9,w*(edges[j+1]-edges[j])+.3,18,value?epal[k]:'#708597')
+   }
+ }
+ const xm=x+w*cursor(t);
+ line(xm,219,xm,479,ink,2);dot(xm,219,4,ink);
+ for(let j=0;j<=4;j++)label(+(duration*j/4).toFixed(2)+'s',x+j*w/4,501,16,dim,400,j===0?'left':j===4?'right':'center',true);
+ for(const [x,col,name] of [[850,epal[0],'候选'],[988,'#708597','未触发'],[1140,slate,'缺测']]){
+   rect(x,539,18,15,col);label(name,x+28,547,19,dim)
+ }
+ closeup(t)
+}
+function activityControls(){
+ const clips=$('ethclips');
+ E.bouts.forEach(e=>{
+   const k=keys.indexOf(e.kind),a=e.start,b=e.stop;
+   const bt=document.createElement('button');
+   bt.innerHTML='<b style="color:'+epal[k]+'">'+ids[e.mouse]+(e.other>=0?' → '+ids[e.other]:'')+'　'+enames[k]+'</b>　'+eventTime(e);
+   bt.onclick=()=>{
+     $('layers').querySelector('button').click();
+     $('ids').querySelectorAll('button')[e.mouse+1].click();
+     if(mode===2)$('modes').querySelector('button').click();
+     jump(Math.max(0,a-hz));stopAt=Math.min(N,b+hz);$('rate').value='.5';play(true);canvas.scrollIntoView({block:'nearest'})
+   }
+   clips.append(bt)
+ });
+ const chase=keys.indexOf('chase'), available=E.states.reduce((count,frame,t)=>count+frame.filter((_,i)=>decision(t,i,chase)>=0).length,0);
+ $('chaseCoverage').textContent=n>1?(stride>1?'抽样帧 · ':'')+'可评估追逐的个体帧 '+available+' / '+(n*N):'';
+ $('counts').textContent=keys.map((action,j)=>enames[j]+' '+E.bouts.filter(e=>e.kind===action).length+' 段').join('　')
+}
+function chooseFocus(){
+ let best=Array(n).fill(0),path=[];
+ for(let t=0;t<N;t++){
+   let row=[];
+   best=Array.from(ids,(_,i)=>{
+      const scores=best.map((s,j)=>s-(i===j?0:12));
+      let top=Math.max(...scores);row.push(scores.indexOf(top));
+      let value=(Z.quality[t][i]===2?1:-2)+(windowAt(t,i)>=0?1:0);
+      if(Z.rotations.some(e=>e.mouse===i&&activeAt(e,t)))value+=4;
+      return top+value
+   });
+   path.push(row)
+ }
+ let j=best.indexOf(Math.max(...best));
+ for(let t=N-1;t>=0;t--){focus[t]=j;j=path[t][j]}
+}
+function skeleton(t,i,map,large=false){
+ if(!visible(t,i))return;
+ const q=Z.quality[t][i],wid=large?4.8:3.8;
+ if(q===0){const pos=map(xy[t][i]);dot(...pos,9,gold,'#172336',2);return}
+ const [nose,mid,tail]=Z.line[t][i].map(map);
+ c.save();c.lineJoin='round';c.lineCap='round';
+ if(q===1)c.setLineDash([5,5]);
+ for(const [col,w] of [['#0b1c2ae0',wid+3],[q===1?'#e2eaf1':colors[i],wid]]){
+   c.beginPath();c.moveTo(...tail);c.lineTo(...mid);c.lineTo(...nose);c.strokeStyle=col;c.lineWidth=w;c.stroke()
+ }
+ if(q===2){
+   dot(...tail,large?7:5.7,'#122333',ink,2.4);
+   dot(...mid,large?5:4,colors[i],'#0e2031',1.5);
+   dot(...nose,large?9:7,ink,'#102432',2.3)
+ }
+ c.restore()
+}
+function poses(t){
+ label('姿态与运动模式'+(n>6?' · '+shown(6).length+'/'+n:''),850,135,29,ink,700);
+ label(+(2*windowRadius/nativeFps).toFixed(2)+' 秒滑动窗口',1554,135,20,dim,400,'right');
+ const people=shown(6),w=340,x=1211,step=Math.min(54,272/people.length);
+ for(const [txt,xx] of [['编号',850],['朝向',927],['弯曲',1018],['模式',1106],['全片时间轴',x]])label(txt,xx,195,19,dim);
+ for(const [row,i] of people.entries()){
+   const y=220+(row+.5)*step,j=windowAt(t,i);
+   c.globalAlpha=(selected<0||selected===i)?1:.42;
+   badge(i,872,y);
+   if(!visible(t,i))label('缺测',930,y,20,gold);
+   else if(Z.quality[t][i]===2){
+    label(Math.round((Z.heading[t][i]+360)%360)%360+'°',975,y,22,ink,500,'right',true);
+    label(Math.round(Math.abs(Z.bend[t][i]))+'°',1063,y,22,ink,500,'right',true);
+   }else label(Z.quality[t][i]===1?'仅见体轴':'姿态待定',930,y,20,Z.quality[t][i]?dim:gold);
+   label(j>=0?styleName[j]:'—',1106,y,20,j>=0?palette[j]:dim);
+   rect(x,y-11,w,22,slate);
+   for(let a=0;a<N;a++){
+    let v=windowAt(a,i);
+    if(v>=0)rect(x+edges[a]*w,y-11,w*(edges[a+1]-edges[a])+.35,22,palette[v])
+   }
+   c.globalAlpha=1
+ }
+ let xm=x+w*cursor(t),yb=220+people.length*step;
+ line(xm,214,xm,yb,ink,2);dot(xm,214,4,ink);
+ for(let i=0;i<=4;i++)label(+(duration*i/4).toFixed(2)+'s',x+i*w/4,yb+13,16,dim,400,i===0?'left':i===4?'right':'center',true)
+ let lx=851;
+ for(let j of [0,2,4,3,1,-1]){
+   rect(lx,535,17,13,j<0?slate:palette[j]);let key=j<0?'缺测':styleName[j];
+   label(key,lx+25,542,18,dim);lx+=key.length*18+55
+ }
+ closeup(t)
+}
+function closeup(t){
+ line(850,580,1555,580,slate,2)
+ const i=subject(t);
+ badge(i,870,624);
+ label('局部放大',906,624,23,ink,600);
+ const delta=Z.window[t][i][1],shift=Z.window[t][i][0];
+ if(visible(t,i)&&delta!=null){
+   label('转角 '+signed(delta),1230,624,22,Math.abs(delta)>30?gold:ink,500,'right');
+   label('位移 '+shift.toFixed(2)+' 个体长',1550,624,22,ink,500,'right')
+ }else label('当前窗口姿态不完整',1550,624,20,dim,400,'right')
+ for(let a=0;a<3;a++){
+   let j=t+(a-1)*hz,x=850+238*a,y=665,W=224,H=184;
+   if(j<0||j>=N||!visible(j,i)){rect(x,y,W,H,slate);label(j<0||j>=N?'—':'缺测',x+W/2,y+H/2,24,dim,500,'center');continue}
+   let [xx,yy]=xy[j][i],im=frames[j],ratio=W/(D.length*2.04);
+   let ox=x+W/2-(xx-D.origin[0]+.5)*ratio,oy=y+H/2-(yy-D.origin[1]+.5)*ratio;
+   const m=([u,v])=>[ox+(u-D.origin[0]+.5)*ratio,oy+(v-D.origin[1]+.5)*ratio];
+   c.save();c.beginPath();c.roundRect(x,y,W,H,7);c.clip();
+   rect(x,y,W,H,'#263e50');c.drawImage(im,ox,oy,view[0]*ratio,view[1]*ratio);
+   if(mode!==2)skeleton(j,i,m,true);
+   c.restore();
+   if(a===1){c.strokeStyle=colors[i];c.lineWidth=3;c.beginPath();c.roundRect(x,y,W,H,7);c.stroke()}
+   label((j/fps).toFixed(2)+' s',x+W/2,879,19,a===1?ink:dim,500,'center',true)
+ }
+}
+function poseLegend(){
+ dot(56,958,7,ink);label('鼻尖',78,958,20,dim);
+ dot(175,958,6,'#112330',ink,2);label('尾根',196,958,20,dim);
+ c.setLineDash([5,5]);line(295,958,328,958,ink,3);c.setLineDash([]);
+ label('方向未定',340,958,20,dim);
+ dot(483,958,7,gold);label('仅估中心',503,958,20,dim);
+ label('向右为 0°，顺时针为正',850,958,20,dim);
+ label('遮挡后的编号为估计',1554,958,20,dim,400,'right')
+}
+function poseControls(){
+ chooseFocus();
+ buttons($('layers'),['行为','姿态','运动与邻近'],i=>layer=i);activityControls();
+ function select(i){
+   if(layer!==1)$('layers').querySelectorAll('button')[1].click();
+   if(mode===2)$('modes').querySelector('button').click();
+   $('ids').querySelectorAll('button')[i+1].click()
+ }
+ $('turns').hidden=!Z.rotations.length;
+ for(const e of Z.rotations){
+   const button=document.createElement('button');
+   button.innerHTML='<b style="color:'+colors[e.mouse]+'">'+ids[e.mouse]+'</b> '+eventTime(e)+'　'+signed(e.turn)+'　'+e.shift.toFixed(2)+' 体长';
+   button.onclick=()=>{
+     select(e.mouse);jump(eventFrame(e));stopAt=e.stop;$('rate').value='.5';play(true);canvas.scrollIntoView({block:'nearest'})
+   }
+   $('clips').append(button)
+ }
+ const quality=Z.quality.flatMap((row,t)=>row.filter((_,i)=>visible(t,i)));
+ $('coverage').textContent=(stride>1?'抽样帧 · ':'')+'可见 '+quality.length+' 个个体帧 · 头尾可辨 '+quality.filter(v=>v===2).length+' · 仅见体轴 '+quality.filter(v=>v===1).length;
+ const median=seq=>{let a=seq.sort((a,b)=>a-b);return (a[(a.length-1)>>1]+a[a.length>>1])/2}
+ for(let j of [0,2,4,3,1]){
+   const values=[];
+   let mouse=0,example=0,longest=0;
+   for(let i=0;i<n;i++)for(let t=0,run=0;t<N;t++){
+     if(windowAt(t,i)!==j){run=0;continue}
+     values.push(Z.window[t][i].map(Math.abs));
+     run=D.gap_before?.[t][i]?1:run+1;
+     if(run>longest){longest=run;mouse=i;example=t-Math.floor(run/2)}
+   }
+   if(!values.length)continue;
+   const tr=document.createElement('tr');
+   const m=index=>median(values.map(row=>row[index]));
+   tr.innerHTML='<th style="color:'+palette[j]+'">'+styleName[j]+'</th><td>'+values.length+'</td><td>'+m(0).toFixed(2)+'</td><td>'+m(1).toFixed(1)+'°</td><td>'+m(2).toFixed(2)+'</td><td><button>'+ids[mouse]+' · '+(example/fps).toFixed(2)+' s</button></td>';
+   tr.querySelector('button').onclick=()=>{select(mouse);jump(example);canvas.scrollIntoView({block:'nearest'})}
+   $('motifs').append(tr)
+ }
+ $('motifpanel').hidden=!$('motifs').children.length;
+}
+
+function area(t){
+ const left=44,top=118,side=760,im=frames[t],scale=side/Math.max(view[0],view[1]);
+ const x0=left+(side-view[0]*scale)/2,y0=top+(side-view[1]*scale)/2;
+ const map=([x,y])=>[x0+(x-D.origin[0]+.5)*scale,y0+(y-D.origin[1]+.5)*scale];
+ const at=xy[t].map(map);
+ c.save();c.beginPath();c.roundRect(left,top,side,side,12);c.clip();
+ c.drawImage(im,x0,y0,view[0]*scale,view[1]*scale)
+ if(mode===2){c.restore();return}
+ for(let i=0;i<n;i++){
+   if(selected>=0&&selected!==i)continue;
+   const start=mode===1?0:Math.max(t-Math.round(fps*1.4),0),end=mode===1?N-1:t;
+   c.lineCap='round';
+   for(let j=start+1;j<=end;j++){
+     if(!visible(j-1,i)||!visible(j,i)||D.gap_before?.[j][i])continue;
+     const a=map(D.smooth[j-1][i]),b=map(D.smooth[j][i]);
+     c.globalAlpha=mode===1?(j>t?.35:.95):.15+.85*(j-start)/(end-start);
+     line(...a,...b,dark[i],4.5)
+   }
+   c.globalAlpha=1
+ }
+ // Place labels outside the cluster. The small center is the measurement.
+ for(let i=0;i<n;i++){
+   if(selected>=0&&i!==selected)continue;
+   if(!visible(t,i))continue;
+   const [x,y]=at[i],[ox,oy]=offsets[t][i],bx=x+ox,by=y+oy;
+   line(x,y,bx,by,'#ffffffd5',4);line(x,y,bx,by,dark[i],2)
+   badge(i,bx,by,18,dark[i],'white','#ffffff');
+   if(layer!==2){skeleton(t,i,map);continue}
+   if(sizes[t][i]>1||review[t][i]){
+     c.setLineDash([5,4]);dot(x,y,14,null,review[t][i]?gold:'#ffffff',3);c.setLineDash([]);
+   }
+   dot(x,y,7,colors[i],'#09131f',2);dot(x,y,2.4,'white')
+ }
+ c.restore()
+}
+const firstSpeed=indices.map(i=>D.speed.findIndex(row=>row[i]!=null));
+function movement(t){
+ const people=shown(7),w=333,x=1217,step=Math.min(66,336/people.length);
+ label('个体运动'+(n>7?' · '+people.length+'/'+n:''),850,135,30,ink,700);
+ for(let i=0;i<4;i++){rect(1155+i*100,128,20,15,pal[i]);label(stateNames[i],1184+i*100,135,19,dim)}
+ label('编号',852,198,19,dim);label('速度 '+unit+'/s',1071,198,19,dim,400,'right');
+ label('路程 '+unit,1194,198,19,dim,400,'right');label('运动状态随时间变化',x,198,19,dim);
+ for(const [index,i] of people.entries()){
+   const y=227+(index+.5)*step,s=states[t][i];
+   c.globalAlpha=(selected<0||selected===i)?1:.42;
+   badge(i,872,y,18);
+   label(stateNames[s],905,y,19,s===2?aqua:ink);
+   const distance=D.path[t][i];
+   const measured=(firstSpeed[i]>=0&&t>=firstSpeed[i])||distance>0;
+   label(measure(D.speed[t][i]),1071,y,21,ink,500,'right',true);
+   label(measured?measure(distance):'—',1194,y,21,ink,500,'right',true);
+   for(let j=0;j<N;j++)rect(x+edges[j]*w,y-12,w*(edges[j+1]-edges[j])+.3,24,pal[states[j][i]]);
+   if(review[t][i])dot(842,y,5,gold);
+   c.globalAlpha=1
+ }
+ const yb=227+step*people.length,xm=x+w*cursor(t);
+ line(xm,224,xm,yb,ink,2);dot(xm,224,4,ink);
+ for(let j=0;j<=4;j++)label(+(duration*j/4).toFixed(2)+'s',x+j*w/4,yb+18,16,dim,400,j===0?'left':j===4?'right':'center',true)
+}
+function proximity(t){
+ const links=active(t),by=Math.max(...D.groups[t]);
+ line(850,617,1555,617,slate,2);
+ label('当前邻近',850,660,26,ink,700);label(by?'最大一组 '+by+' 只':'位置缺测',1010,660,19,dim);
+ label('全片邻近时长',1220,660,26,ink,700);
+ if(n<=12){
+   const pts=indices.map(i=>[995+109*Math.sin(2*Math.PI*i/n),793-78*Math.cos(2*Math.PI*i/n)]);
+   if(n===1)pts[0]=[995,791];
+   for(const e of links){
+     const [a,b]=e.members;
+     line(...pts[a],...pts[b],aqua,3.5)
+   }
+   for(const i of indices)if(visible(t,i))badge(i,...pts[i],16)
+ }else{
+   const shownLinks=links.filter(e=>selected<0||e.members.includes(selected));
+   shownLinks.slice(0,6).forEach((e,j)=>label(e.ids,850+(j%2)*150,720+Math.floor(j/2)*48,22,aqua,500,'left',true));
+   label('共 '+shownLinks.length+' 对',850,872,20,dim)
+ }
+ for(const [i,[pair,num]] of ranked.slice(0,4).entries()){
+   const y=715+47*i;
+   label(pair,1220,y,21,ink,500,'left',true);
+   rect(1316,y-5,114,10,slate);rect(1316,y-5,114*num/total,10,links.some(e=>e.ids===pair)?aqua:'#7899ac');
+   label((num/nativeFps).toFixed(2)+' s',1555,y,20,ink,500,'right',true)
+ }
+ if(!ranked.length)label('未达到邻近条件',1220,759,22,dim)
+}
+function draw(t){
+ frame=t;rect(0,0,1600,1000,'#0e1d28');
+ label('MouTrace',44,59,43,ink,700);line(285,40,285,80,'#375362',2);
+ label(['小鼠行为观察','小鼠姿态与运动模式','群鼠轨迹与运动状态'][layer],314,61,30,ink,500);
+ label((stride>1?'每 '+stride+' 帧取一帧 · ':'')+Number(nativeFps.toFixed(2))+' fps',1038,62,20,dim,400,'right');
+ label('帧 '+String(t*stride).padStart(3,'0'),1220,61,23,dim,500,'right');
+ label((t/fps).toFixed(2)+' s',1555,59,43,aqua,600,'right',true);
+ area(t);if(layer!==2){if(layer===0)ethchart(t);else poses(t);line(44,918,1555,918,slate,2);poseLegend();return} movement(t);proximity(t);
+ line(44,918,1555,918,slate,2);
+ dot(56,958,7,'#f8feff');label('躯干中心',78,958,20,dim);
+ c.setLineDash([5,4]);dot(224,958,12,null,ink,3);dot(405,958,12,null,gold,3);c.setLineDash([]);
+ label('轮廓拆分',248,958,20,dim);label('待核对',429,958,20,gold);
+ label('邻近 ≤ '+measure(D.length)+' '+unit+'，持续 ≥ '+windowRadius+' 帧',850,958,20,dim);
+ label('遮挡后的编号为估计',1554,958,20,dim,400,'right')
+}
+function show(t){
+ t=Math.max(0,Math.min(N-1,t));draw(t);$('seek').value=t;
+ let inspect=Array.from(ids).filter((id,i)=>review[t][i]).join('、')
+ const position=selected<0?'':ids[selected]+' '+(visible(t,selected)?'('+xy[t][selected].map(Math.round).join(', ')+') px':'位置缺测');
+ $('live').textContent=[position,inspect?'待核对 '+inspect:''].filter(Boolean).join(' · ');
+ Array.from($('pairs').children).forEach((b,i)=>b.classList.toggle('active',activeAt(pairs[i],t)));
+}
+function pause(){cancelAnimationFrame(raf);running=false;$('play').textContent='播放'}
+function jump(t){pause();stopAt=N;show(t)}
+function tick(){
+ if(!running)return;
+ const position=base+(performance.now()-anchor)*fps*Number($('rate').value)/1000;
+ const t=Math.floor(position);
+ if(t!==frame)show(Math.min(t,stopAt-1));
+ if(position>=Math.min(stopAt,total/stride)){pause();stopAt=N;return}
+ raf=requestAnimationFrame(tick)
+}
+function play(clip=false){
+ if(running){pause();return}
+ if(!clip&&frame>=N-1)show(0);
+ running=true;anchor=performance.now();base=frame;$('play').textContent='暂停';tick()
+}
+function buttons(div,items,set){
+ items.forEach((name,i)=>{
+   let b=document.createElement('button');b.textContent=name;div.append(b);
+   b.setAttribute('aria-pressed',String(!i));
+   b.onclick=()=>{for(let child of div.querySelectorAll('button'))child.setAttribute('aria-pressed',String(child===b));set(i);show(frame)}
+ })
+}
+const hard=review.map((r,i)=>r.some((flag,j)=>flag&&(!i||!review[i-1][j]))?i:-1).filter(i=>i>=0);
+function setup(){
+ poseControls();arrange();
+ if(stride>1){
+   $('prev').textContent='−'+stride+' 帧';$('next').textContent='+'+stride+' 帧';
+   $('prev').setAttribute('aria-label','上一抽样帧');$('next').setAttribute('aria-label','下一抽样帧')
+ }
+ $('seek').max=N-1;$('seek').oninput=()=>jump(+$('seek').value)
+ $('play').onclick=()=>play();$('prev').onclick=()=>jump(frame-1);$('next').onclick=()=>jump(frame+1);
+ $('rate').onchange=()=>{base=frame;anchor=performance.now()};
+ $('review').disabled=!hard.length;$('review').onclick=()=>jump(hard.find(t=>t>frame)??hard[0])
+ buttons($('ids'),['全部',...ids],i=>selected=i-1)
+ buttons($('modes'),['近期','全程','原画面'],i=>mode=i)
+ window.onkeydown=e=>{
+  if(e.target.tagName==='SELECT')return
+  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();jump(frame+(e.key==='ArrowLeft'?-1:1))}
+  if(e.code==='Space'&&e.target.tagName!=='BUTTON'){e.preventDefault();play()}
+ };
+ $('pathHead').textContent='路程 '+unit;
+ $('speedHead').textContent='均速 '+unit+'/s';
+ const value=v=>v==null?'—':v.toFixed(1);
+ for(let i=0;i<n;i++){
+   const s=D.summary[i],times=[s.immobile_s,s.moving_s,s.fast_s];
+   const known=times.reduce((acc,v)=>acc+Math.round(v*nativeFps),0);
+   const fields=[value(s['distance_'+unit]),value(s['mean_speed_'+unit+'_s']),
+     ...times.map(v=>v.toFixed(2)),((total-known)/nativeFps).toFixed(2),
+     s.center_pct==null?'—':s.center_pct.toFixed(1)+'%',s.near_time_s.toFixed(2)];
+   $('stats').insertAdjacentHTML('beforeend','<tr><th style="color:'+colors[i]+'">'+ids[i]+'</th><td>'+fields.join('</td><td>')+'</td></tr>')
+ }
+ for(let e of pairs){
+   let b=document.createElement('button');b.innerHTML='<b>'+e.ids+'</b>'+eventTime(e)+(e.review_frames?'<small>✱</small>':'')
+   b.onclick=()=>{$('layers').querySelectorAll('button')[2].click();$('ids').querySelector('button').click();jump(eventFrame(e));canvas.scrollIntoView({block:'nearest'})};$('pairs').append(b)
+ }
+ if(!pairs.length)$('pairs').textContent='未发现持续邻近时段。'
+ $('pairs').nextElementSibling.hidden=!pairs.some(e=>e.review_frames);
+ const toward=pairs.filter(e=>e.closing!=null);
+ $('closing').hidden=!toward.length;
+ $('lookback').textContent='邻近前 '+(Math.max(1,Math.round(.6*nativeFps))/nativeFps).toFixed(2)+' 秒 · 间距缩短 ≥ 半个体长 · '+unit;
+ for(const e of toward){
+   const signedDistance=x=>(x>0?'+':'')+measure(x);
+   const tr=document.createElement('tr');
+   const [m0,m1]=e.members;
+   tr.innerHTML='<td><button>'+e.ids+' · '+((e.native_approach_start??e.approach_start)/nativeFps).toFixed(2)+' s</button></td><td>'+measure(e.closing)+'</td><td>'+ids[m0]+'  '+signedDistance(e.first_px)+'</td><td>'+ids[m1]+'  '+signedDistance(e.second_px)+'</td><td>'+e.approach_review+'</td>';
+   tr.querySelector('button').onclick=()=>{$('layers').querySelectorAll('button')[2].click();$('ids').querySelector('button').click();jump(e.approach_start);canvas.scrollIntoView({block:'nearest'})};
+   $('approach').append(tr)
+ }
+ $('notes').textContent=[n+' 只',total+' 帧',duration.toFixed(2)+' 秒','体长约 '+measure(D.length)+' '+unit,
+   stride>1?'回放抽样 '+N+' 帧':'',D.meta.stabilized?'已稳像':''].filter(Boolean).join(' · ');
+ show(0);window.ready=true
+}
+Promise.all(frames.map(im=>im.decode())).then(setup).catch(e=>{$('live').textContent='视频帧解码失败，请使用本地浏览器打开。'})
+</script></html>

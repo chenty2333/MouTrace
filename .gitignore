@@ -1,0 +1,39 @@
+# Environments & caches
+.venv/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+uv.lock
+
+# Local inputs, outputs & deployment secrets
+input.mp4
+results/
+public/
+moutrace.service
+web/mouse.png
+
+# Offline benchmark, distillation & stress-test scripts
+anatomy.py
+benchmark.py
+behavior_eval.py
+box_ap.py
+box_benchmark.py
+calms.py
+compression.py
+discover_chase.py
+distill_scorer.py
+eval_boxes.py
+fit_pose.py
+fit_radial.py
+fit_still.py
+openfield_boxes.py
+paired_behavior.py
+paired_detection.py
+paired_pose.py
+pursuit_eval.py
+scene.py
+slap_eval.py
+still.py
+stress_test.py
+teacher_detect.py
+tracking_eval.py

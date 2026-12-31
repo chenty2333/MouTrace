@@ -1,0 +1,14 @@
+[project]
+name = "moutrace"
+version = "0.2.0"
+description = "Zero-neural-network mouse tracking, pose estimation, and behavior analysis in pure NumPy + OpenCV."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy",
+    "opencv-python-headless",
+    "waitress",
+]
+
+[tool.uv]
+package = false
